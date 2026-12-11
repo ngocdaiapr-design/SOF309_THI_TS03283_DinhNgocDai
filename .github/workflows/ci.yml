@@ -1,0 +1,66 @@
+name: SOF309 Automated Testing CI
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+
+jobs:
+  test-suite:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Run JUnit 5 unit tests
+        run: mvn test -Pjunit
+
+      - name: Run TestNG smoke tests
+        run: mvn test -Ptestng -Dgroups=smoke
+
+      - name: Run TestNG full servlet tests
+        run: mvn test -Ptestng
+
+      - name: Start AppServer in background
+        run: |
+          mvn compile exec:java > appserver.log 2>&1 &
+          SERVER_PID=$!
+          echo "SERVER_PID=$SERVER_PID" >> $GITHUB_ENV
+          for i in $(seq 1 30); do
+            if curl -s http://localhost:8080/login > /dev/null; then
+              echo "AppServer started on port 8080"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Run Selenium E2E tests in headless Chrome
+        env:
+          HEADLESS: "true"
+        run: mvn test -Pselenium
+
+      - name: Stop AppServer
+        if: always()
+        run: |
+          if [ -n "$SERVER_PID" ]; then
+            kill "$SERVER_PID" || true
+          fi
+
+      - name: Upload test reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sof309-test-artifacts
+          path: |
+            target/surefire-reports/
+            target/extent-reports/
+            target/screenshots/
